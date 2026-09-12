@@ -1,5 +1,10 @@
 package lingmawire
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 // SSEEvent is one normalized upstream stream event.
 type SSEEvent struct {
 	// Type is "data", "finish", or "done".
@@ -59,6 +64,78 @@ type Usage struct {
 type TokenDetails struct {
 	CachedTokens    int `json:"cached_tokens,omitempty"`
 	ReasoningTokens int `json:"reasoning_tokens,omitempty"`
+}
+
+// UnmarshalJSON accepts the snake_case, camelCase, and provider-specific token
+// counter names observed across Lingma envelope revisions.
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	type usageAlias Usage
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	var alias usageAlias
+	_ = json.Unmarshal(data, &alias)
+	*u = Usage(alias)
+
+	u.PromptTokens = firstUsageInt(raw, u.PromptTokens, "prompt_tokens", "promptTokens", "input_tokens", "inputTokens", "inputTokenCount")
+	u.CompletionTokens = firstUsageInt(raw, u.CompletionTokens, "completion_tokens", "completionTokens", "output_tokens", "outputTokens", "outputTokenCount")
+	u.TotalTokens = firstUsageInt(raw, u.TotalTokens, "total_tokens", "totalTokens", "totalTokenCount")
+	u.InputTokens = firstUsageInt(raw, u.InputTokens, "input_tokens", "inputTokens", "prompt_tokens", "promptTokens", "inputTokenCount")
+	u.OutputTokens = firstUsageInt(raw, u.OutputTokens, "output_tokens", "outputTokens", "completion_tokens", "completionTokens", "outputTokenCount")
+	u.CachedTokens = firstUsageInt(raw, u.CachedTokens, "cached_tokens", "cachedTokens")
+	if u.CachedTokens == 0 {
+		u.CachedTokens = firstUsageInt(raw, 0, "cache_read_input_tokens", "cacheReadInputTokens")
+	}
+	u.ReasoningTokens = firstUsageInt(raw, u.ReasoningTokens, "reasoning_tokens", "reasoningTokens", "thinking_tokens", "thinkingTokens")
+
+	u.Consolidate()
+	return nil
+}
+
+func rawUsageInt(raw map[string]json.RawMessage, key string) (int, bool) {
+	v, ok := raw[key]
+	if !ok || string(v) == "null" {
+		return 0, false
+	}
+	var n int
+	if err := json.Unmarshal(v, &n); err == nil {
+		return n, true
+	}
+	var f float64
+	if err := json.Unmarshal(v, &f); err == nil {
+		return int(f), true
+	}
+	var s string
+	if err := json.Unmarshal(v, &s); err == nil {
+		var parsed int
+		if _, err := fmt.Sscanf(s, "%d", &parsed); err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
+}
+
+func firstUsageInt(raw map[string]json.RawMessage, current int, keys ...string) int {
+	if current != 0 {
+		return current
+	}
+	foundZero := false
+	for _, key := range keys {
+		n, ok := rawUsageInt(raw, key)
+		if !ok {
+			continue
+		}
+		if n != 0 {
+			return n
+		}
+		foundZero = true
+	}
+	if foundZero {
+		return 0
+	}
+	return current
 }
 
 // Consolidate fills the OpenAI aliases and hoists nested counters.

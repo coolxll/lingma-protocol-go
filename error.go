@@ -188,8 +188,11 @@ func ParseError(raw []byte) (*ErrorInfo, bool) {
 	if codeNode.Exists() && msgNode.Exists() {
 		c := strings.ToLower(codeNode.String())
 		t := strings.ToLower(typeNode.String())
+		codeInt, codeErr := strconv.Atoi(strings.TrimSpace(c))
 		if c == "provider_error" || strings.Contains(c, "error") ||
 			t == "provider_error" || strings.Contains(t, "error") ||
+			(codeErr == nil && codeInt >= 400) ||
+			(c != "" && c != "0" && c != "200" && c != "ok" && c != "success") ||
 			detailsNode.Exists() || outerStatusCode >= 400 {
 			isError = true
 		}

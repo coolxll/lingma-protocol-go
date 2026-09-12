@@ -236,6 +236,12 @@ func readTagHeader(s string, offset int) (header tagHeader, ok bool, incomplete 
 		header.closing = true
 		i++
 	}
+	if i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+		afterSpaces := skipTagSpaces(s, i)
+		if _, matched, partial := matchDSMLPrefix(s, afterSpaces); !matched && !partial {
+			return tagHeader{}, false, false
+		}
+	}
 	i = skipTagSpaces(s, i)
 
 	// Namespace: DSML pipe marker first, then antml:.

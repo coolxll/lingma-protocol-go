@@ -1,7 +1,11 @@
 package lingmawire
 
 import (
+	"encoding/json"
+	"html"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 // DSMLMode selects how leaked DeepSeek tool markup is handled.
@@ -201,14 +205,14 @@ func (s *Sanitizer) Flush() []SSEEvent {
 	if s.opts.DSMLMode == DSMLDisabled || s.opts.Role == RoleTool {
 		return events
 	}
-	events = append(events, s.drain(true)...)
+	events = appendEvents(events, s.drain(true))
 	if s.buf != "" {
 		// Anything left after a forced drain is a partial tag. Reporting it and
 		// dropping it is the only way to keep raw protocol out of the text.
 		if couldBeKnownTagPrefix(s.buf) {
 			s.record(Diagnostic{Kind: DiagDroppedMarkup, Text: s.buf})
 		} else {
-			events = append(events, s.emitText(s.buf)...)
+			events = appendEvents(events, s.emitText(s.buf))
 		}
 		s.buf = ""
 	}
@@ -247,12 +251,12 @@ func (s *Sanitizer) drain(force bool) []SSEEvent {
 			// The model opened markup and never closed it. Keep the leading
 			// text flowing and hold only the tail.
 			split := len(s.buf) - s.opts.MaxHoldBytes
-			events = append(events, s.emitText(s.buf[:split])...)
+			events = appendEvents(events, s.emitText(s.buf[:split]))
 			s.buf = s.buf[split:]
 		}
 		held := len(s.buf)
 		progressed, out := s.consumeOnce(force)
-		events = append(events, out...)
+		events = appendEvents(events, out)
 		if !progressed {
 			return events
 		}
@@ -264,6 +268,48 @@ func (s *Sanitizer) drain(force bool) []SSEEvent {
 			return events
 		}
 	}
+}
+
+func appendEvents(target, incoming []SSEEvent) []SSEEvent {
+	for _, ev := range incoming {
+		if len(target) > 0 && canCoalesceEvents(target[len(target)-1], ev) {
+			last := &target[len(target)-1]
+			if ev.Content != "" {
+				last.Content += ev.Content
+			}
+			if ev.ReasoningContent != "" {
+				last.ReasoningContent += ev.ReasoningContent
+			}
+			continue
+		}
+		target = append(target, ev)
+	}
+	return target
+}
+
+func canCoalesceEvents(a, b SSEEvent) bool {
+	if a.Type != "data" || b.Type != "data" {
+		return false
+	}
+	if a.HasError || b.HasError {
+		return false
+	}
+	if a.FinishReason != "" || b.FinishReason != "" {
+		return false
+	}
+	if len(a.ToolCalls) > 0 || len(b.ToolCalls) > 0 {
+		return false
+	}
+	if a.Usage != nil || b.Usage != nil {
+		return false
+	}
+	if a.Content != "" && b.Content != "" && a.ReasoningContent == "" && b.ReasoningContent == "" {
+		return true
+	}
+	if a.ReasoningContent != "" && b.ReasoningContent != "" && a.Content == "" && b.Content == "" {
+		return true
+	}
+	return false
 }
 
 // consumeOnce advances the parser by one step. It reports whether the buffer
@@ -405,15 +451,46 @@ func (s *Sanitizer) scanRegion(start int, force bool) regionResult {
 	// JSON tool blocks carry their payload between the tags.
 	if isJSONCarrier(header.name) {
 		closing := closeTagWith(header.name)
+		after := strings.TrimSpace(buf[header.end:])
+		isXMLChild := strings.HasPrefix(after, angleOpen)
 		if idx := strings.Index(buf[header.end:], closing); idx >= 0 {
 			inner := buf[header.end : header.end+idx]
-			if recovered := parseJSONToolPayload(inner, s.nextToolIndex); len(recovered) > 0 {
+			recovered := parseJSONToolPayload(inner, s.nextToolIndex)
+			if len(recovered) == 0 && header.attrs["name"] != "" {
+				trimmed := strings.TrimSpace(html.UnescapeString(inner))
+				args := trimmed
+				if !gjson.Valid(args) {
+					var m map[string]any
+					if err := json.Unmarshal([]byte(trimmed), &m); err == nil {
+						if b, err := json.Marshal(m); err == nil {
+							args = string(b)
+						}
+					}
+				}
+				recovered = []ToolCallDelta{{
+					Index:     s.nextToolIndex,
+					ID:        header.attrs["id"],
+					Name:      header.attrs["name"],
+					Arguments: args,
+				}}
+			}
+			if len(recovered) > 0 {
 				s.nextToolIndex += len(recovered)
 				return regionResult{
 					calls:      recovered,
 					consumed:   header.end + idx + len(closing) - start,
 					terminated: true,
 				}
+			}
+			if !isXMLChild {
+				return regionResult{
+					consumed:   header.end + idx + len(closing) - start,
+					terminated: true,
+				}
+			}
+		} else if !isXMLChild {
+			if !force {
+				return regionResult{}
 			}
 		}
 	}
@@ -535,7 +612,7 @@ func (s *Sanitizer) scanRegion(start int, force bool) regionResult {
 done:
 	finalize()
 
-	if closedByTag || regionEnded(buf[pos:], force) {
+	if closedByTag || (envelopeOpen == "" && regionEnded(buf[pos:], force)) || (force && len(calls) > 0 && regionEnded(buf[pos:], force)) {
 		return regionResult{calls: calls, consumed: pos - start, terminated: true}
 	}
 	return regionResult{}
@@ -675,7 +752,7 @@ func couldBeKnownTagPrefix(s string) bool {
 	}
 	body = strings.ToLower(body)
 	for _, name := range knownTagNames {
-		if strings.HasPrefix(name, body) {
+		if strings.HasPrefix(name, body) || strings.TrimRight(body, " >\t\n\r") == name {
 			return true
 		}
 	}

@@ -195,3 +195,127 @@ func TestAgentHelpers(t *testing.T) {
 		t.Errorf("ModelConfigSource(gm51model) = %q, want %q", ModelConfigSource("gm51model"), SourceSystem)
 	}
 }
+
+func TestParseError_NumericStatusCodes(t *testing.T) {
+	cases := []struct {
+		name       string
+		payload    string
+		wantCode   string
+		wantStatus int
+		wantMsg    string
+	}{
+		{
+			name:       "string 418 teapot",
+			payload:    `{"code":"418","message":"Unknown sse issue"}`,
+			wantCode:   "418",
+			wantStatus: 418,
+			wantMsg:    "Unknown sse issue",
+		},
+		{
+			name:       "integer 500 error",
+			payload:    `{"code":500,"message":"Internal Server Error"}`,
+			wantCode:   "500",
+			wantStatus: 500,
+			wantMsg:    "Internal Server Error",
+		},
+		{
+			name:       "integer 400 bad request",
+			payload:    `{"code":400,"message":"Bad Request"}`,
+			wantCode:   "400",
+			wantStatus: 400,
+			wantMsg:    "Bad Request",
+		},
+		{
+			name:       "provider error with custom code",
+			payload:    `{"code":"rate_limit_exceeded","message":"Too many requests","type":"rate_limit_error"}`,
+			wantCode:   "rate_limit_exceeded",
+			wantStatus: http.StatusTooManyRequests,
+			wantMsg:    "Too many requests",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			info, ok := ParseError([]byte(tc.payload))
+			if !ok || info == nil {
+				t.Fatalf("expected ParseError to succeed for %s", tc.payload)
+			}
+			if info.Code != tc.wantCode {
+				t.Errorf("Code = %q, want %q", info.Code, tc.wantCode)
+			}
+			if info.StatusCode != tc.wantStatus {
+				t.Errorf("StatusCode = %d, want %d", info.StatusCode, tc.wantStatus)
+			}
+			if info.Message != tc.wantMsg {
+				t.Errorf("Message = %q, want %q", info.Message, tc.wantMsg)
+			}
+		})
+	}
+}
+
+func TestParseError_DoubleJSONEnvelope(t *testing.T) {
+	raw := `data: {"headers":{"Content-Type":["application/json"]},"body":"{\"code\":\"418\",\"message\":\"Unknown sse issue\"}","statusCodeValue":418,"statusCode":"I_AM_A_TEAPOT"}`
+	info, ok := ParseError([]byte(raw))
+	if !ok || info == nil {
+		t.Fatal("expected ParseError to succeed for double-JSON envelope")
+	}
+	if info.StatusCode != 418 {
+		t.Errorf("StatusCode = %d, want 418", info.StatusCode)
+	}
+	if info.Code != "418" {
+		t.Errorf("Code = %q, want 418", info.Code)
+	}
+	if info.Message != "Unknown sse issue" {
+		t.Errorf("Message = %q, want Unknown sse issue", info.Message)
+	}
+}
+
+func TestUsageUnmarshalJSON_Variants(t *testing.T) {
+	raw := `{
+		"inputTokens": 100,
+		"outputTokens": 50,
+		"totalTokenCount": 150,
+		"cacheReadInputTokens": 20,
+		"thinkingTokens": 15,
+		"input_tokens_details": {"cached_tokens": 20},
+		"output_tokens_details": {"reasoning_tokens": 15}
+	}`
+	var u Usage
+	if err := json.Unmarshal([]byte(raw), &u); err != nil {
+		t.Fatalf("Unmarshal failed: %v", err)
+	}
+	if u.PromptTokens != 100 {
+		t.Errorf("PromptTokens = %d, want 100", u.PromptTokens)
+	}
+	if u.CompletionTokens != 50 {
+		t.Errorf("CompletionTokens = %d, want 50", u.CompletionTokens)
+	}
+	if u.TotalTokens != 150 {
+		t.Errorf("TotalTokens = %d, want 150", u.TotalTokens)
+	}
+	if u.CachedTokens != 20 {
+		t.Errorf("CachedTokens = %d, want 20", u.CachedTokens)
+	}
+	if u.ReasoningTokens != 15 {
+		t.Errorf("ReasoningTokens = %d, want 15", u.ReasoningTokens)
+	}
+
+	// String numbers and aliases consolidation
+	stringRaw := `{
+		"prompt_tokens": "80",
+		"completion_tokens": "40"
+	}`
+	var u2 Usage
+	if err := json.Unmarshal([]byte(stringRaw), &u2); err != nil {
+		t.Fatalf("Unmarshal failed: %v", err)
+	}
+	if u2.PromptTokens != 80 || u2.InputTokens != 80 {
+		t.Errorf("PromptTokens/InputTokens = %d/%d, want 80", u2.PromptTokens, u2.InputTokens)
+	}
+	if u2.CompletionTokens != 40 || u2.OutputTokens != 40 {
+		t.Errorf("CompletionTokens/OutputTokens = %d/%d, want 40", u2.CompletionTokens, u2.OutputTokens)
+	}
+	if u2.TotalTokens != 120 {
+		t.Errorf("TotalTokens = %d, want 120 (consolidated)", u2.TotalTokens)
+	}
+}

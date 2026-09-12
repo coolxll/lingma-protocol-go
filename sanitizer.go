@@ -747,7 +747,7 @@ func couldBeKnownTagPrefix(s string) bool {
 	if body == "" {
 		return false
 	}
-	if _, ok, _ := matchDSMLPrefix(body, 0); ok || strings.HasPrefix(dsmlWord, strings.ToUpper(body)) {
+	if _, ok, incomplete := matchDSMLPrefix(body, 0); ok || incomplete || strings.HasPrefix(dsmlWord, strings.ToUpper(body)) {
 		return true
 	}
 	body = strings.ToLower(body)

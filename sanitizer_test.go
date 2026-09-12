@@ -659,3 +659,92 @@ func hasDiagnostic(diags []Diagnostic, kind DiagnosticKind) bool {
 	}
 	return false
 }
+
+func TestSanitizer_UnclosedJSONCarrierBufferAndFlush(t *testing.T) {
+	s := NewSanitizer(SanitizeOptions{DSMLMode: DSMLRecover, Role: RoleAssistant})
+	// During streaming, unclosed carrier must be withheld to prevent DSML leak
+	events1 := s.Feed("before <tool_call> some malformed payload")
+	if len(events1) != 1 || events1[0].Content != "before " {
+		t.Fatalf("unexpected events on Feed: %+v", events1)
+	}
+
+	// On flush at stream end, the unclosed text is emitted
+	flushed := s.Flush()
+	if len(flushed) != 1 || flushed[0].Content != "<tool_call> some malformed payload" {
+		t.Fatalf("unexpected flushed events: %+v", flushed)
+	}
+}
+
+func TestSanitizer_JSONCarrierAttributeName(t *testing.T) {
+	s := NewSanitizer(SanitizeOptions{DSMLMode: DSMLRecover, Role: RoleAssistant})
+	events := s.Feed(`before <tool_call name="read_file" id="call_1">{"path":"README.md"}</tool_call> after`)
+	events = append(events, s.Flush()...)
+
+	var toolCalls []ToolCallDelta
+	var prose string
+	for _, ev := range events {
+		toolCalls = append(toolCalls, ev.ToolCalls...)
+		prose += ev.Content
+	}
+	if len(toolCalls) != 1 {
+		t.Fatalf("expected 1 tool call, got %d: %+v", len(toolCalls), toolCalls)
+	}
+	if toolCalls[0].Name != "read_file" {
+		t.Errorf("tool name = %q, want read_file", toolCalls[0].Name)
+	}
+	if toolCalls[0].ID != "call_1" {
+		t.Errorf("tool id = %q, want call_1", toolCalls[0].ID)
+	}
+	if toolCalls[0].Arguments != `{"path":"README.md"}` {
+		t.Errorf("tool arguments = %q", toolCalls[0].Arguments)
+	}
+	if !strings.Contains(prose, "before") || !strings.Contains(prose, "after") {
+		t.Errorf("surrounding prose corrupted: %q", prose)
+	}
+}
+
+func TestSanitizer_LoneAngleBracketWithSpace(t *testing.T) {
+	s := NewSanitizer(SanitizeOptions{DSMLMode: DSMLRecover, Role: RoleAssistant})
+	// First chunk ends with <
+	ev1 := s.Feed("hello <")
+	if len(ev1) != 1 || ev1[0].Content != "hello " {
+		t.Fatalf("chunk 1 expected [hello ], got %+v", ev1)
+	}
+
+	// Second chunk starts with space: not a tag, must emit < world
+	ev2 := s.Feed(" world")
+	if len(ev2) != 1 || ev2[0].Content != "< world" {
+		t.Fatalf("chunk 2 expected [< world], got %+v", ev2)
+	}
+}
+
+func TestCouldBeKnownTagPrefix(t *testing.T) {
+	positives := []string{
+		"<tool_call",
+		"<tool_call>",
+		"<calls",
+		"<invoke",
+		"<invoke>",
+		"<parameter",
+		"<thought",
+		"<|",
+		"< ｜",
+	}
+	for _, p := range positives {
+		if !couldBeKnownTagPrefix(p) {
+			t.Errorf("couldBeKnownTagPrefix(%q) = false, want true", p)
+		}
+	}
+
+	negatives := []string{
+		"<tool_call> some malformed payload",
+		"< world",
+		"plain text",
+		"<unknown_tag>",
+	}
+	for _, n := range negatives {
+		if couldBeKnownTagPrefix(n) {
+			t.Errorf("couldBeKnownTagPrefix(%q) = true, want false", n)
+		}
+	}
+}

@@ -1,0 +1,44 @@
+<tool_result>{"text":"这个我没特别明白 解释一下","type":"text"}</parameter>
+</invoke>
+
+那我先把这块解释清楚，不动代码。
+
+## 这个「别名映射」是干什么的
+
+客户端发来的 `model` 字段，Trae 上游并不一定认。所以插件在**发请求前**会把客户端写的模型名翻译成 Trae 真正要的两个字段：`model_name`（模型）和 `config_name`（配置）。这个翻译表就是 `protocol.go` 里的 `resolveRawChatModelConfig` / `resolveModelConfig`。
+
+它跟模型列表是**两回事**：列表是 `/v1/models` 展示什么（那是被删掉的 `static_models.go` 干的），别名映射只在你**真的请求那个名字**时才起作用。所以即使列表里已经不显示 `gpt-4o`，客户端只要自己写 `model: "gpt-4o"`，请求依然会被悄悄发给 GLM-5.2。
+
+## 表里其实有三类东西，性质不同
+
+| 类别 | 例子 | 性质 |
+|---|---|---|
+| ① 同名规范化 | `doubao-seed-2.0-code` → model `Doubao-Seed-2.0-Code__v2`、`qwen-3-coder` → `qwen3-coder__v2` | 就是同一个模型的内部拼写（`__v2` 是 Trae 自己的变体名），不算顶替 |
+| ② **假别名** | `gpt-4o` / `claude-3-5-sonnet` / `auto` → `glm-5.2` | Trae 根本没有这些模型，纯顶替，就是你说的"假装" |
+| ③ 家族快捷方式 | `glm`→`glm-5.2`、`kimi`→`kimi-k3`、`qwen`→`qwen-3.6-plus`、`doubao`→`Doubao-Seed-2.0-Code`、`deepseek`→`DeepSeek-V4-Pro`、`minimax`→`minimax-m3` | 写个家族名就自动挑一个具体型号，也是顶替，只是没那么"骗" |
+
+V1 协议那张表基本是 ① + 少量简写（`r1`→`deepseek-R1`），未知模型是**原样透传**的。
+
+## 还有一个坑（我上一轮刚发现，想说清）
+
+V2 协议有个兜底：
+
+```go
+if protocol == traeProtocolV2 {
+    return traeDetailModelConfig{ModelName: "no_thinking_model", ConfigName: "title_generation"}
+}
+```
+
+意思是 V2 下**任何不认识的模型名**，都会被塞给 Trae 的「标题生成」模型去跑。这个行为有测试锁定（`protocol_test.go` 里 *"V2 unknown model defaults to no_thinking_model"*）。
+
+所以如果我只删②那三条，V2 下 `gpt-4o` 的结果会从"GLM-5.2 的回答"变成"标题模型生成的一段没头没尾输出"——**比现在更糟**。要干净就得连这个兜底一起处理（改成原样透传，让 Trae 上游直接报错）。
+
+## 所以「去掉」有三种力度
+
+1. **最小**：只删 ②（`auto`/`claude-3-5-sonnet`/`gpt-4o`）+ 把 V2 那个兜底改成透传。V3 未知模型本来就是透传。
+2. **推荐**：①保留，②③全删。以后客户端写什么就发什么，Trae 没有就让它上游报错，插件不再替客户端做选择。
+3. **彻底**：连 V1 的简写表也删。
+
+我倾向 **2**，但③里 `glm`/`kimi`/`qwen` 这种简写有可能你或你的客户端正在用（比如某个 IDE 插件里写死了 `model: "glm"`），删了它们那些请求会开始报错。
+
+你要哪种？还是说你其实只想删 ② 这一条 `gpt-4o`，③先留着？

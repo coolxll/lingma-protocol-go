@@ -1,0 +1,5 @@
+<function_calls>
+<function name="WebFetch">
+<parameter name="url">https://github.com/ZipperCode/lingma2api</parameter>
+<parameter name="prompt">Show me the repository structure, especially any files related to OAuth, authentication, or login URL construction. Look for any aliyun.com or signin.aliyun.com URLs.</parameter>
+</function>

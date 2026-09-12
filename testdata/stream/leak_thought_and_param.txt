@@ -1,0 +1,3 @@
+<thought>Let me see the rest of fetchCloudZenModels — whether it filters by `isFreeModel` or by "verified" list. Let me read lines 154-230.
+
+<parameter name="text"></thought>

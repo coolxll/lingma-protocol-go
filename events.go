@@ -78,12 +78,23 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	var alias usageAlias
 	_ = json.Unmarshal(data, &alias)
 	*u = Usage(alias)
+	if hasUsageKey(raw, "prompt_tokens", "promptTokens") {
+		u.PromptTokens = firstUsageInt(raw, u.PromptTokens, "prompt_tokens", "promptTokens")
+		u.InputTokens = u.PromptTokens
+	} else {
+		u.PromptTokens = firstUsageInt(raw, u.PromptTokens, "input_tokens", "inputTokens", "inputTokenCount")
+		u.InputTokens = u.PromptTokens
+	}
 
-	u.PromptTokens = firstUsageInt(raw, u.PromptTokens, "prompt_tokens", "promptTokens", "input_tokens", "inputTokens", "inputTokenCount")
-	u.CompletionTokens = firstUsageInt(raw, u.CompletionTokens, "completion_tokens", "completionTokens", "output_tokens", "outputTokens", "outputTokenCount")
+	if hasUsageKey(raw, "completion_tokens", "completionTokens") {
+		u.CompletionTokens = firstUsageInt(raw, u.CompletionTokens, "completion_tokens", "completionTokens")
+		u.OutputTokens = u.CompletionTokens
+	} else {
+		u.CompletionTokens = firstUsageInt(raw, u.CompletionTokens, "output_tokens", "outputTokens", "outputTokenCount")
+		u.OutputTokens = u.CompletionTokens
+	}
+
 	u.TotalTokens = firstUsageInt(raw, u.TotalTokens, "total_tokens", "totalTokens", "totalTokenCount")
-	u.InputTokens = firstUsageInt(raw, u.InputTokens, "input_tokens", "inputTokens", "prompt_tokens", "promptTokens", "inputTokenCount")
-	u.OutputTokens = firstUsageInt(raw, u.OutputTokens, "output_tokens", "outputTokens", "completion_tokens", "completionTokens", "outputTokenCount")
 	u.CachedTokens = firstUsageInt(raw, u.CachedTokens, "cached_tokens", "cachedTokens")
 	if u.CachedTokens == 0 {
 		u.CachedTokens = firstUsageInt(raw, 0, "cache_read_input_tokens", "cacheReadInputTokens")
@@ -92,6 +103,15 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 
 	u.Consolidate()
 	return nil
+}
+
+func hasUsageKey(raw map[string]json.RawMessage, keys ...string) bool {
+	for _, k := range keys {
+		if _, ok := raw[k]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func rawUsageInt(raw map[string]json.RawMessage, key string) (int, bool) {

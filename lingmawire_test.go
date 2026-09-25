@@ -319,3 +319,62 @@ func TestUsageUnmarshalJSON_Variants(t *testing.T) {
 		t.Errorf("TotalTokens = %d, want 120 (consolidated)", u2.TotalTokens)
 	}
 }
+
+func TestParseError_NonErrorPayloads(t *testing.T) {
+	// These payloads contain code + message but are NOT errors.
+	// Regression guard for the removed open-ended whitelist.
+	negatives := []struct {
+		name    string
+		payload string
+	}{
+		{"chat.completion", `{"code":"chat.completion","message":"hi"}`},
+		{"numeric 1", `{"code":"1","message":"success response"}`},
+		{"streaming", `{"code":"streaming","message":"chunk data"}`},
+		{"normal completion", `{"choices":[{"delta":{"content":"hello"},"index":0}]}`},
+		{"whitelist 0", `{"code":"0","message":"ok"}`},
+		{"whitelist 200", `{"code":"200","message":"ok"}`},
+		{"whitelist success", `{"code":"success","message":"done"}`},
+	}
+	for _, tc := range negatives {
+		t.Run(tc.name, func(t *testing.T) {
+			info, ok := ParseError([]byte(tc.payload))
+			if ok {
+				t.Errorf("ParseError(%s) = (%+v, true), want (nil, false)", tc.payload, info)
+			}
+		})
+	}
+}
+
+func TestNormalizeUsage_CamelCaseAliases(t *testing.T) {
+	// Ensures NormalizeUsage and Usage.UnmarshalJSON share the same
+	// alias table — camelCase and *TokenCount must be recognized.
+	raw := `{"promptTokens":100,"outputTokens":50,"thinkingTokens":15}`
+	res := gjson.Parse(raw)
+	normalized := NormalizeUsage(res)
+	if normalized == nil {
+		t.Fatal("NormalizeUsage returned nil")
+	}
+	out := gjson.ParseBytes(normalized)
+	if out.Get("prompt_tokens").Int() != 100 {
+		t.Errorf("prompt_tokens = %d, want 100", out.Get("prompt_tokens").Int())
+	}
+	if out.Get("completion_tokens").Int() != 50 {
+		t.Errorf("completion_tokens = %d, want 50", out.Get("completion_tokens").Int())
+	}
+	if out.Get("completion_tokens_details.reasoning_tokens").Int() != 15 {
+		t.Errorf("reasoning_tokens = %d, want 15",
+			out.Get("completion_tokens_details.reasoning_tokens").Int())
+	}
+}
+
+func TestRegisterAgentCommonModel(t *testing.T) {
+	RegisterAgentCommonModel("testmodel")
+	defer delete(agentCommonModels, "testmodel")
+
+	if !IsAgentCommonModel("testmodel") {
+		t.Error("registered model not recognized")
+	}
+	if AgentID("testmodel") != AgentCommon {
+		t.Errorf("AgentID = %q, want %q", AgentID("testmodel"), AgentCommon)
+	}
+}

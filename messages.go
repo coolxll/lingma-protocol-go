@@ -6,10 +6,22 @@ import (
 )
 
 // agentCommonModels are model keys that must use AgentId=agent_common.
-// These models return empty responses when using agent_chat.
+// These models return empty responses when using agent_chat — verified
+// empirically against Lingma upstream. Use RegisterAgentCommonModel to
+// extend this set at runtime when upstream adds new models.
 var agentCommonModels = map[string]bool{
 	"kmodel": true,
 	"mmodel": true,
+}
+
+// RegisterAgentCommonModel adds model names to the set that requires
+// AgentId=agent_common. Names are normalized to lowercase. This allows
+// consumers to track upstream model roster changes without waiting for
+// a library release. Call during init; not safe for concurrent use.
+func RegisterAgentCommonModel(names ...string) {
+	for _, name := range names {
+		agentCommonModels[strings.ToLower(strings.TrimSpace(name))] = true
+	}
 }
 
 const (

@@ -192,7 +192,6 @@ func ParseError(raw []byte) (*ErrorInfo, bool) {
 		if c == "provider_error" || strings.Contains(c, "error") ||
 			t == "provider_error" || strings.Contains(t, "error") ||
 			(codeErr == nil && codeInt >= 400) ||
-			(c != "" && c != "0" && c != "200" && c != "ok" && c != "success") ||
 			detailsNode.Exists() || outerStatusCode >= 400 {
 			isError = true
 		}

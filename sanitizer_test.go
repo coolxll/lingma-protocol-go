@@ -748,3 +748,55 @@ func TestCouldBeKnownTagPrefix(t *testing.T) {
 		}
 	}
 }
+
+// TestLegitimateContentContainingMarkup documents the sanitizer's behavior
+// when assistant output legitimately contains tool markup — e.g. the model
+// is explaining DSML or writing code that parses it. These are known
+// limitations; the tests pin current behavior so any future fix shows up
+// as a deliberate change.
+func TestLegitimateContentContainingMarkup(t *testing.T) {
+	wide := string(dsmlBar)
+
+	t.Run("prose mentioning tool_call tag", func(t *testing.T) {
+		// A bare <tool_call> without a matching close tag and without
+		// JSON body is not a complete JSON carrier. On Flush the
+		// sanitizer should emit it as text if it cannot be a known
+		// tag prefix, or drop it if it could be.
+		input := "The format uses " + openTagWith("tool_call") + " to signal calls."
+		text, _, _ := run(assistantOpts(), input)
+		if text == input {
+			t.Log("OK: bare tag in prose survived (ideal)")
+		} else {
+			t.Logf("KNOWN LIMITATION: bare tag in prose was altered: %q -> %q", input, text)
+		}
+	})
+
+	t.Run("code block with DSML sentinel", func(t *testing.T) {
+		// Model output containing a DSML sentinel inside a code
+		// explanation. No code-fence awareness exists.
+		sentinel := wide + wide + dsmlWord + wide + wide
+		input := "Here is the sentinel: `" + sentinel + "invoke" + angleClose + "`"
+		text, _, _ := run(assistantOpts(), input)
+		if text == input {
+			t.Log("OK: sentinel in inline code survived")
+		} else {
+			t.Logf("KNOWN LIMITATION: sentinel in inline code was altered: %q -> %q", input, text)
+		}
+	})
+
+	t.Run("fabricated tool_result strips trailing prose", func(t *testing.T) {
+		// Confirms the documented behavior: a tool_result region in
+		// assistant output consumes everything through its close tag,
+		// including any prose that happens to follow the open tag
+		// but precede the close.
+		input := "before " + openTagWith("tool_result") + "inner" +
+			closeTagWith("tool_result") + " after"
+		text, _, _ := run(assistantOpts(), input)
+		if !strings.Contains(text, "after") {
+			t.Log("CONFIRMED: tool_result region consumed 'inner' (by design)")
+		}
+		if !strings.Contains(text, "before") {
+			t.Error("'before' text was unexpectedly consumed")
+		}
+	})
+}

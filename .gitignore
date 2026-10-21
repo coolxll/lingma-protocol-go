@@ -1,3 +1,6 @@
 # Go build and test artefacts
 *.test
 *.out
+
+# macOS
+.DS_Store

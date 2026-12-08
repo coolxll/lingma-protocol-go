@@ -150,7 +150,7 @@ func TestRecoverDegradedBashRun(t *testing.T) {
 		t.Errorf("tool name = %q, want bash", call.Name)
 	}
 	args := mustArgs(t, call)
-	want := "cd /Users/lynn/workspace/projects/cpa/CLIProxyAPI/provider-plugins && sed -n 35,95p internal/openrouter/executor.go"
+	want := "cd /Users/alice/workspace/projects/cpa/CLIProxyAPI/provider-plugins && sed -n 35,95p internal/openrouter/executor.go"
 	if args["command"] != want {
 		t.Errorf("command = %q, want %q", args["command"], want)
 	}

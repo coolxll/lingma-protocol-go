@@ -1,3 +1,3 @@
 <parameter name="name">bash</parameter>
-<parameter name="command" string="true">cd /Users/lynn/workspace/projects/cpa/CLIProxyAPI/provider-plugins && sed -n 35,95p internal/openrouter/executor.go</｜｜DSML｜｜ parameter>
+<parameter name="command" string="true">cd /Users/alice/workspace/projects/cpa/CLIProxyAPI/provider-plugins && sed -n 35,95p internal/openrouter/executor.go</｜｜DSML｜｜ parameter>
 </｜｜DSML｜｜ invoke>

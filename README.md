@@ -102,3 +102,7 @@ still carrying the DSML prefix.
 `TestLeakFixturesEverySplitPoint` replays every fixture split at every byte
 offset and byte-by-byte, asserting that no markup reaches the text channel and
 that recovery is identical at every split.
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for full terms and [NOTICE](NOTICE) for upstream attribution.
